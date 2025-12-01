@@ -1,0 +1,9 @@
+{
+  "dependencies": {
+    "class-variance-authority": "^0.7.1",
+    "framer-motion": "^12.23.24",
+    "nanoid": "^5.1.6",
+    "swr": "^2.3.7",
+    "tailwindcss-animate": "^1.0.7"
+  }
+}

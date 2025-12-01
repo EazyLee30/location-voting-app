@@ -1,36 +1,48 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Location Based Voting App (基于地理位置的投票系统)
 
-## Getting Started
+这是一个基于 Next.js + Prisma + Tailwind CSS 构建的投票应用。它限制用户只能在特定地理位置（GPS坐标）的指定半径内进行投票。
 
-First, run the development server:
+## 功能特点
+- **创建投票**: 设置标题、选项、地理位置中心点和允许半径。
+- **百度地图集成**: 使用百度地图 JS API (BMapGL) 选择位置。
+- **位置验证**: 投票时自动获取用户 GPS 位置并计算距离，只有在范围内才允许投票。
+- **坐标转换**: 内置 WGS84 (GPS) 转 BD09 (百度地图) 算法，确保距离计算准确。
+- **实时反馈**: 显示用户距离目标的距离。
 
+## 快速开始
+
+### 1. 安装依赖
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd voting-app
+npm install
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2. 配置数据库
+项目默认使用 SQLite (本地文件)。
+```bash
+npx prisma migrate dev --name init
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### 3. 配置百度地图 API (必须)
+为了让地图和位置选择功能正常工作，你需要去 [百度地图开放平台](https://lbsyun.baidu.com/) 申请 Web端 (JS API) 的 AK。
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+打开 `src/components/MapPicker.tsx` 文件，找到以下行并确认 Key：
 
-## Learn More
+```typescript
+// .env
+NEXT_PUBLIC_BAIDU_MAP_AK="YOUR_BAIDU_MAP_AK"
+```
 
-To learn more about Next.js, take a look at the following resources:
+### 4. 启动开发服务器
+```bash
+npm run dev
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+访问 `http://localhost:3000` 即可使用。
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## 技术栈
+- **Frontend**: Next.js 15 (App Router), Tailwind CSS
+- **Backend**: Next.js API Routes
+- **Database**: SQLite (via Prisma ORM)
+- **Map**: Baidu Map (百度地图) JS API GL
+- **Utils**: Geolib (距离计算), 坐标转换算法
