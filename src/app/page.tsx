@@ -7,6 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
+// 强制动态渲染，确保每次请求都获取最新数据
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 async function getPolls() {
   const polls = await prisma.poll.findMany({
     orderBy: { createdAt: "desc" },
@@ -24,22 +28,24 @@ export default async function Home() {
   const polls = await getPolls();
 
   return (
-    <div className="space-y-8 pb-10">
-      <div className="flex justify-between items-end px-1">
-        <div>
-          <h1 className="text-3xl font-bold bg-gradient-to-br from-gray-900 to-gray-500 bg-clip-text text-transparent">
+    <div className="space-y-6 sm:space-y-8 pb-10 px-4 sm:px-6">
+      <div className="flex justify-between items-end gap-4">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-br from-gray-900 to-gray-500 bg-clip-text text-transparent">
               发现投票
           </h1>
-          <p className="text-sm text-gray-500 mt-1">探索附近的有趣话题</p>
+          <p className="text-xs sm:text-sm text-gray-500 mt-1">探索附近的有趣话题</p>
         </div>
-        <Link href="/create">
-          <Button className="rounded-full shadow-lg shadow-blue-500/20 px-6">
-            <Plus className="mr-2 h-4 w-4" /> 发起
+        <Link href="/create" className="flex-shrink-0">
+          <Button className="rounded-full shadow-lg shadow-blue-500/20 px-4 sm:px-6 text-sm sm:text-base">
+            <Plus className="mr-1 sm:mr-2 h-4 w-4" /> 
+            <span className="hidden sm:inline">发起</span>
+            <span className="sm:hidden">创建</span>
           </Button>
         </Link>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
         {polls.map((poll) => (
           <Link
             key={poll.id}
@@ -47,18 +53,18 @@ export default async function Home() {
             className="block group"
           >
             <Card className="liquid-glass border-white/60 hover:border-blue-200/50 transition-all duration-300 hover:shadow-lg hover:-translate-y-1 h-full">
-              <CardContent className="p-5 flex flex-col h-full">
+              <CardContent className="p-4 sm:p-5 flex flex-col h-full">
                 <div className="flex-1">
-                    <h2 className="text-lg font-bold text-gray-800 line-clamp-2 leading-tight group-hover:text-blue-600 transition-colors mb-2">
+                    <h2 className="text-base sm:text-lg font-bold text-gray-800 line-clamp-2 leading-tight group-hover:text-blue-600 transition-colors mb-2">
                     {poll.title}
                     </h2>
-                    <p className="text-muted-foreground text-sm line-clamp-2 mb-4 h-[2.5em]">
+                    <p className="text-muted-foreground text-xs sm:text-sm line-clamp-2 mb-3 sm:mb-4 min-h-[2.5em]">
                     {poll.description || "暂无描述"}
                     </p>
                 </div>
 
-                <div className="flex items-center justify-between pt-4 border-t border-gray-100/50">
-                  <div className="flex items-center gap-3">
+                <div className="flex items-center justify-between pt-3 sm:pt-4 border-t border-gray-100/50 flex-wrap gap-2">
+                  <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
                     <Badge variant="secondary" className="text-xs font-normal bg-blue-50 text-blue-700 hover:bg-blue-100 border-0">
                       <MapPin className="w-3 h-3 mr-1" />
                       {poll.radius}m
@@ -68,7 +74,7 @@ export default async function Home() {
                       {poll._count.votes}
                     </span>
                   </div>
-                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap">
                     <Clock size={12} />
                     {formatDistanceToNow(new Date(poll.createdAt), { addSuffix: true, locale: zhCN })}
                   </span>

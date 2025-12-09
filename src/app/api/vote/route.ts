@@ -12,39 +12,59 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Missing parameters' }, { status: 400 });
     }
 
-    // IP Check (Standard)
-    const ip = request.headers.get('x-forwarded-for') || '127.0.0.1';
-    const userIp = Array.isArray(ip) ? ip[0] : ip;
+    // IP Check - 获取真实客户端 IP（仅用于记录，不用于限制）
+    // 优先从 X-Real-IP (Nginx 设置)，其次从 X-Forwarded-For
+    let userIp = request.headers.get('x-real-ip') || 
+                 request.headers.get('x-forwarded-for') || 
+                 '127.0.0.1';
+    
+    // X-Forwarded-For 可能包含多个 IP，取第一个（真实客户端 IP）
+    if (userIp.includes(',')) {
+      userIp = userIp.split(',')[0].trim();
+    }
+    
+    // 移除端口号（如果有）
+    if (userIp.includes(':')) {
+      userIp = userIp.split(':')[0].trim();
+    }
 
     // --- SECURITY CHECKS ---
+    // 限制同一设备（浏览器）不能刷票，允许同一 IP 下不同设备投票
 
-    // 1. IP Check: Has this IP voted for this poll recently?
-    // (Allowing multiple votes from same IP but different devices is tricky, usually limit per IP is safer for abuse)
-    const ipVote = await prisma.vote.findFirst({
+    // 1. Device Hash Check: 设备指纹检查 - 防止同一设备多浏览器刷票
+    // 这是主要限制方式，基于浏览器指纹识别同一设备
+    // 使用组合指纹（包括屏幕、时区、语言等），
+    // 即使使用不同浏览器、无痕模式，同一设备的指纹组合通常相同，无法绕过
+    // 注意：对于多选投票，每个设备只能投一次（可以选择多个选项，但整个投票只能提交一次）
+    if (!deviceHash) {
+      return NextResponse.json({ 
+        error: '设备信息获取失败，请刷新页面后重试' 
+      }, { status: 400 });
+    }
+
+    // 检查该设备是否已经对这个投票投过票（使用索引优化查询）
+    // 使用 findFirst 配合索引 [pollId, deviceHash] 快速查询
+    const deviceVote = await prisma.vote.findFirst({
         where: {
             pollId,
-            userIp: userIp
+            deviceHash: deviceHash
+        },
+        select: {
+            id: true // 只选择 id 字段，减少数据传输
         }
     });
 
-    if (ipVote) {
-        return NextResponse.json({ error: '该网络环境已经投过票了 (IP限制)' }, { status: 403 });
+    if (deviceVote) {
+        return NextResponse.json({ 
+            error: '您已经投过票了' 
+        }, { status: 403 });
     }
+    
+    // 额外检查：基于 IP + 设备指纹的组合（更严格的检查）
+    // 如果同一 IP 下有多个相似指纹尝试投票，也可能是刷票行为
+    // 这里先不做额外限制，只记录日志
 
-    // 2. Device Hash Check: Has this device fingerprint voted?
-    if (deviceHash) {
-        const deviceVote = await prisma.vote.findFirst({
-            where: {
-                pollId,
-                deviceHash: deviceHash
-            }
-        });
-        if (deviceVote) {
-            return NextResponse.json({ error: '该设备已经投过票了' }, { status: 403 });
-        }
-    }
-
-    // 3. Cookie Check (Fallback)
+    // 2. Cookie Check (辅助检查)
     const cookieStore = await cookies();
     const votedPollsCookie = cookieStore.get('voted_polls');
     let votedPolls: string[] = [];

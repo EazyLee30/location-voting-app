@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Slider } from "@/components/ui/slider";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -33,6 +34,8 @@ export default function CreatePollPage() {
     description: "",
     radius: 500,
     options: ["", ""],
+    allowMultiple: false, // 是否允许多选
+    maxSelections: 2, // 多选模式下最多可选择的数量
     latitude: 39.915,
     longitude: 116.404,
     startTime: "",
@@ -46,7 +49,15 @@ export default function CreatePollPage() {
   const handleOptionChange = (index: number, value: string) => {
     const newOptions = [...formData.options];
     newOptions[index] = value;
-    setFormData((prev) => ({ ...prev, options: newOptions }));
+    setFormData((prev) => {
+      // 如果启用多选，更新最大选择数上限（基于有效选项数量）
+      const validOptionsCount = newOptions.filter(o => o.trim()).length;
+      return { 
+        ...prev, 
+        options: newOptions,
+        maxSelections: prev.allowMultiple ? Math.min(prev.maxSelections, validOptionsCount || prev.options.length) : prev.maxSelections
+      };
+    });
   };
 
   const addOption = () => {
@@ -56,7 +67,15 @@ export default function CreatePollPage() {
   const removeOption = (index: number) => {
     if (formData.options.length <= 2) return;
     const newOptions = formData.options.filter((_, i) => i !== index);
-    setFormData((prev) => ({ ...prev, options: newOptions }));
+    setFormData((prev) => {
+      // 如果启用多选，更新最大选择数上限
+      const maxAllowed = newOptions.filter(o => o).length;
+      return { 
+        ...prev, 
+        options: newOptions,
+        maxSelections: prev.allowMultiple ? Math.min(prev.maxSelections, maxAllowed) : prev.maxSelections
+      };
+    });
   };
 
   const handleSubmit = async () => {
@@ -85,14 +104,14 @@ export default function CreatePollPage() {
   };
 
   return (
-    <div className="pb-20 max-w-2xl mx-auto">
-      <div className="flex items-center gap-2 mb-6">
+    <div className="pb-20 max-w-2xl mx-auto px-4 sm:px-6">
+      <div className="flex items-center gap-2 mb-6 pt-2">
         <Link href="/">
            <Button variant="ghost" size="icon" className="rounded-full">
              <ArrowLeft className="w-5 h-5" />
            </Button>
         </Link>
-        <h1 className="text-xl font-bold bg-gradient-to-r from-gray-900 to-gray-600 bg-clip-text text-transparent">
+        <h1 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-600 bg-clip-text text-transparent">
             发起新投票
         </h1>
       </div>
@@ -131,14 +150,14 @@ export default function CreatePollPage() {
                 </div>
 
                 {/* Time Limits */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-2">
                         <Label className="text-sm font-semibold flex items-center gap-1">
                             <Calendar size={14} /> 开始时间 (可选)
                         </Label>
                         <Input 
                             type="datetime-local" 
-                            className="bg-white/50"
+                            className="bg-white/50 text-sm sm:text-base"
                             value={formData.startTime}
                             onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
                         />
@@ -149,11 +168,69 @@ export default function CreatePollPage() {
                         </Label>
                         <Input 
                             type="datetime-local" 
-                            className="bg-white/50"
+                            className="bg-white/50 text-sm sm:text-base"
                             value={formData.endTime}
                             onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
                         />
                     </div>
+                </div>
+
+                {/* Multiple Choice Option */}
+                <div className="space-y-4 p-4 bg-blue-50/50 rounded-lg border border-blue-100">
+                    <div className="flex items-center space-x-2">
+                        <Checkbox
+                            id="allowMultiple"
+                            checked={formData.allowMultiple}
+                            onCheckedChange={(checked) => {
+                                const newValue = checked === true;
+                                setFormData({ 
+                                    ...formData, 
+                                    allowMultiple: newValue,
+                                    // 如果启用多选，默认最大选择数为选项数量
+                                    maxSelections: newValue ? Math.min(formData.options.filter(o => o).length, formData.options.length) : 2
+                                });
+                            }}
+                        />
+                        <Label 
+                            htmlFor="allowMultiple" 
+                            className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
+                        >
+                            允许多选（用户可以同时选择多个选项）
+                        </Label>
+                    </div>
+                    
+                    {/* 最大选择数设置 */}
+                    {formData.allowMultiple && (
+                        <div className="space-y-2 pl-6 border-l-2 border-blue-200">
+                            <Label htmlFor="maxSelections" className="text-sm font-medium">
+                                最多可选择数量
+                            </Label>
+                            <div className="flex items-center gap-3">
+                                <Input
+                                    id="maxSelections"
+                                    type="number"
+                                    min={1}
+                                    max={formData.options.filter(o => o).length}
+                                    value={formData.maxSelections}
+                                    onChange={(e) => {
+                                        const value = parseInt(e.target.value) || 1;
+                                        const maxAllowed = formData.options.filter(o => o).length;
+                                        setFormData({ 
+                                            ...formData, 
+                                            maxSelections: Math.min(Math.max(1, value), maxAllowed)
+                                        });
+                                    }}
+                                    className="w-24 bg-white/50"
+                                />
+                                <span className="text-xs text-gray-500">
+                                    最多可选 <span className="font-semibold text-blue-600">{formData.options.filter(o => o).length}</span> 项（当前选项数量）
+                                </span>
+                            </div>
+                            <p className="text-xs text-gray-400">
+                                用户最多可以选择 {formData.maxSelections} 个选项进行投票
+                            </p>
+                        </div>
+                    )}
                 </div>
 
                 {/* Options */}

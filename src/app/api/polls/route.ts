@@ -21,10 +21,19 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { title, description, latitude, longitude, radius, options, startTime, endTime } = body;
+    const { title, description, latitude, longitude, radius, options, allowMultiple, maxSelections, startTime, endTime } = body;
 
     if (!title || !latitude || !longitude || !radius || !options || options.length < 2) {
       return NextResponse.json({ error: 'Invalid input' }, { status: 400 });
+    }
+
+    // 验证最大选择数
+    const validOptionsCount = options.filter((opt: string) => opt && opt.trim()).length;
+    let finalMaxSelections = null;
+    if (allowMultiple === true) {
+      const requestedMax = maxSelections ? parseInt(maxSelections) : validOptionsCount;
+      // 确保不超过选项数量，且至少为1
+      finalMaxSelections = Math.min(Math.max(1, requestedMax), validOptionsCount);
     }
 
     // Generate a simple creator code (6 chars)
@@ -37,6 +46,8 @@ export async function POST(request: Request) {
         latitude,
         longitude,
         radius,
+        allowMultiple: allowMultiple === true,
+        maxSelections: finalMaxSelections,
         startTime: startTime ? new Date(startTime) : null,
         endTime: endTime ? new Date(endTime) : null,
         creatorCode,

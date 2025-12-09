@@ -17,6 +17,8 @@ model Poll {
   latitude    Float    // Center point latitude
   longitude   Float    // Center point longitude
   radius      Int      // Allowed radius in meters
+  allowMultiple Boolean @default(false) // 是否允许多选
+  maxSelections Int?    // 多选模式下最多可选择的数量（null表示无限制）
   startTime   DateTime? // Optional start time
   endTime     DateTime? // Optional end time
   creatorCode String?   // Simple password/code for editing

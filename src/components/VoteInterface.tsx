@@ -3,13 +3,16 @@
 import { useEffect, useState } from "react";
 import { getDistance } from "geolib";
 import axios from "axios";
-import { Loader2, MapPin, RefreshCw, Share2, Copy, Clock, AlertTriangle, PenLine } from "lucide-react";
+import { Loader2, MapPin, RefreshCw, Share2, Clock, AlertTriangle, PenLine, CheckCircle2 } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { wgs84ToBd09 } from "@/lib/utils";
 import useSWR from "swr";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { zhCN } from "date-fns/locale";
+import ShareDialog from "@/components/ShareDialog";
+import { useRouter } from "next/navigation";
 // Dynamic import for FingerprintJS to avoid SSR issues
 // import FingerprintJS from '@fingerprintjs/fingerprintjs'; 
 
@@ -19,12 +22,10 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 
 interface Option {
   id: string;
@@ -39,6 +40,8 @@ interface Poll {
   latitude: number;
   longitude: number;
   radius: number;
+  allowMultiple: boolean;
+  maxSelections: number | null;
   startTime: string | null;
   endTime: string | null;
   options: Option[];
@@ -46,40 +49,113 @@ interface Poll {
 
 const fetcher = (url: string) => axios.get(url).then((res) => res.data);
 
+interface PollWithUserVotes extends Poll {
+  userVotedOptionIds?: string[];
+}
+
 export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
-  const { data: poll, mutate } = useSWR<Poll>(`/api/polls/${initialPoll.id}`, fetcher, {
-    fallbackData: initialPoll,
-    refreshInterval: 3000, 
-  });
+  const router = useRouter();
+  
+  // 获取设备指纹用于查询用户已投票选项
+  const [deviceHash, setDeviceHash] = useState<string>("");
+  
+  // 构建带设备指纹的请求头
+  const fetcherWithDevice = async (url: string) => {
+    const headers: HeadersInit = {};
+    if (deviceHash) {
+      headers['x-device-hash'] = deviceHash;
+    }
+    return axios.get(url, { headers }).then((res) => res.data);
+  };
+  
+  const { data: poll, mutate } = useSWR<PollWithUserVotes>(
+    deviceHash ? `/api/polls/${initialPoll.id}` : null,
+    fetcherWithDevice,
+    {
+      fallbackData: { ...initialPoll, userVotedOptionIds: [] },
+      refreshInterval: 2000, // 缩短刷新间隔到2秒以更快显示
+      revalidateOnFocus: true, // 窗口获得焦点时重新验证
+    }
+  );
 
   const [userLoc, setUserLoc] = useState<{ lat: number; lng: number } | null>(null);
   const [distance, setDistance] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [locLoading, setLocLoading] = useState(true);
   const [hasVoted, setHasVoted] = useState(false);
+  const [votedOptionIds, setVotedOptionIds] = useState<string[]>([]); // 记录用户投的选项（支持多选）
+  const [selectedOptions, setSelectedOptions] = useState<string[]>([]); // 多选模式下临时选择的选项
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [isShareOpen, setIsShareOpen] = useState(false);
   const [timeStatus, setTimeStatus] = useState<'not_started' | 'active' | 'ended'>('active');
-  const [deviceHash, setDeviceHash] = useState<string>("");
+  const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
+  const [pendingOptionIds, setPendingOptionIds] = useState<string[]>([]);
 
   const safePoll = poll || initialPoll;
   const totalVotes = safePoll.options.reduce((acc, opt) => acc + opt._count.votes, 0);
 
-  // Initialize FingerprintJS
+  // Initialize FingerprintJS with enhanced configuration
   useEffect(() => {
     // Only import and load FingerprintJS on the client side
     const setFp = async () => {
       try {
           const FingerprintJS = (await import('@fingerprintjs/fingerprintjs')).default;
           const fp = await FingerprintJS.load();
-          const { visitorId } = await fp.get();
-          setDeviceHash(visitorId);
+          const result = await fp.get();
+          const { visitorId } = result;
+          
+          // 组合多个稳定的设备特征来生成跨浏览器设备标识
+          // 使用在不同浏览器中通常相同的特征：
+          // - 屏幕分辨率、颜色深度
+          // - 时区
+          // - 语言
+          // - 硬件并发数
+          // - 最大触摸点数
+          // - FingerprintJS visitorId (虽然不同浏览器可能不同，但保留作为参考)
+          const deviceFingerprint = {
+            screen: `${window.screen.width}x${window.screen.height}x${window.screen.colorDepth}`,
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            language: navigator.language,
+            platform: navigator.platform,
+            hardwareConcurrency: navigator.hardwareConcurrency || 0,
+            maxTouchPoints: navigator.maxTouchPoints || 0,
+            visitorId, // 保留作为额外参考
+          };
+          
+          // 生成组合哈希（优先使用稳定的跨浏览器特征）
+          const fingerprintString = JSON.stringify(deviceFingerprint);
+          const combinedHash = btoa(fingerprintString)
+            .replace(/[^a-zA-Z0-9]/g, '')
+            .substring(0, 64);
+          
+          setDeviceHash(combinedHash);
+          
+          // 同时保存到 localStorage 作为辅助检查
+          if (typeof window !== 'undefined') {
+            const storedHashes = JSON.parse(localStorage.getItem('deviceHashes') || '{}');
+            storedHashes[safePoll.id] = combinedHash;
+            localStorage.setItem('deviceHashes', JSON.stringify(storedHashes));
+          }
       } catch (e) {
           console.error("FingerprintJS load failed", e);
+          // 降级方案：使用基本设备信息组合（跨浏览器稳定特征）
+          if (typeof window !== 'undefined') {
+            const fallbackFingerprint = {
+              screen: `${window.screen.width}x${window.screen.height}x${window.screen.colorDepth}`,
+              timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+              language: navigator.language,
+              platform: navigator.platform,
+              hardwareConcurrency: navigator.hardwareConcurrency || 0,
+              maxTouchPoints: navigator.maxTouchPoints || 0,
+            };
+            const fallbackHash = btoa(JSON.stringify(fallbackFingerprint))
+              .replace(/[^a-zA-Z0-9]/g, '')
+              .substring(0, 64);
+            setDeviceHash(fallbackHash);
+          }
       }
     };
     setFp();
-  }, []);
+  }, [safePoll.id]);
 
   // Time check
   useEffect(() => {
@@ -129,15 +205,30 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
     }
   };
 
+  // 同步用户已投票选项（从API或localStorage）
+  useEffect(() => {
+    if (poll?.userVotedOptionIds && poll.userVotedOptionIds.length > 0) {
+      setHasVoted(true);
+      setVotedOptionIds(poll.userVotedOptionIds);
+    } else {
+      // 降级到localStorage检查
+      const votedPolls = JSON.parse(localStorage.getItem("votedPolls") || "{}");
+      if (votedPolls[safePoll.id]) {
+        setHasVoted(true);
+        const votedIds = Array.isArray(votedPolls[safePoll.id]) 
+          ? votedPolls[safePoll.id] 
+          : [votedPolls[safePoll.id]];
+        setVotedOptionIds(votedIds);
+      }
+    }
+  }, [poll?.userVotedOptionIds, safePoll.id]);
+
   useEffect(() => {
     fetchLocation();
-    const votedPolls = JSON.parse(localStorage.getItem("votedPolls") || "[]");
-    if (votedPolls.includes(safePoll.id)) {
-      setHasVoted(true);
-    }
-  }, [safePoll.id]);
+  }, []);
 
-  const handleVote = async (optionId: string) => {
+  // 处理选项点击（单选模式）
+  const handleVoteClick = (optionId: string) => {
     if (timeStatus !== 'active') {
         toast.error(timeStatus === 'not_started' ? "投票尚未开始" : "投票已结束");
         return;
@@ -146,44 +237,114 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
         fetchLocation();
         return;
     }
+    
+    // 如果是多选模式，切换选择状态
+    if (safePoll.allowMultiple) {
+      setSelectedOptions(prev => {
+        const isCurrentlySelected = prev.includes(optionId);
+        
+        // 如果已选中，取消选择
+        if (isCurrentlySelected) {
+          return prev.filter(id => id !== optionId);
+        }
+        
+        // 如果未选中，检查是否超过最大选择数
+        const maxSelections = safePoll.maxSelections || safePoll.options.length;
+        if (prev.length >= maxSelections) {
+          toast.error(`最多只能选择 ${maxSelections} 个选项`);
+          return prev;
+        }
+        
+        // 添加选择
+        return [...prev, optionId];
+      });
+      return;
+    }
+    
+    // 单选模式：显示确认对话框
+    setPendingOptionIds([optionId]);
+    setConfirmDialogOpen(true);
+  };
+
+  // 多选模式：提交投票
+  const handleSubmitMultipleVotes = () => {
+    if (selectedOptions.length === 0) {
+      toast.error("请至少选择一个选项");
+      return;
+    }
+    setPendingOptionIds([...selectedOptions]);
+    setConfirmDialogOpen(true);
+  };
+
+  const handleConfirmVote = async () => {
+    if (pendingOptionIds.length === 0 || !userLoc || !deviceHash) {
+      setConfirmDialogOpen(false);
+      return;
+    }
+
     try {
       setLoading(true);
-      await axios.post("/api/vote", {
-        pollId: safePoll.id,
-        optionId,
-        userLat: userLoc.lat,
-        userLng: userLoc.lng,
-        deviceHash: deviceHash // Send device fingerprint
-      });
+      setConfirmDialogOpen(false);
       
-      const votedPolls = JSON.parse(localStorage.getItem("votedPolls") || "[]");
-      localStorage.setItem("votedPolls", JSON.stringify([...votedPolls, safePoll.id]));
+      // 多选模式下，为每个选项创建一个投票
+      await Promise.all(
+        pendingOptionIds.map(optionId =>
+          axios.post("/api/vote", {
+            pollId: safePoll.id,
+            optionId: optionId,
+            userLat: userLoc.lat,
+            userLng: userLoc.lng,
+            deviceHash: deviceHash
+          })
+        )
+      );
+      
+      // 保存投票记录
+      const votedPolls = JSON.parse(localStorage.getItem("votedPolls") || "{}");
+      votedPolls[safePoll.id] = safePoll.allowMultiple ? pendingOptionIds : pendingOptionIds[0];
+      localStorage.setItem("votedPolls", JSON.stringify(votedPolls));
       
       setHasVoted(true);
-      toast.success("投票成功！");
-      mutate(); 
+      setVotedOptionIds([...pendingOptionIds]);
+      setSelectedOptions([]);
+      toast.success(safePoll.allowMultiple ? `成功投票 ${pendingOptionIds.length} 个选项！` : "投票成功！");
+      mutate();
+      
+      // 跳转到详情页面
+      setTimeout(() => {
+        router.push(`/poll/${safePoll.id}/results`);
+      }, 1000);
     } catch (error: any) {
       const msg = error.response?.data?.error || "投票失败，请稍后重试";
       toast.error(msg);
       if (msg.includes("已经投过票")) {
           setHasVoted(true);
+          const votedPolls = JSON.parse(localStorage.getItem("votedPolls") || "{}");
+          if (votedPolls[safePoll.id]) {
+            const votedIds = Array.isArray(votedPolls[safePoll.id]) 
+              ? votedPolls[safePoll.id] 
+              : [votedPolls[safePoll.id]];
+            setVotedOptionIds(votedIds);
+          }
       }
     } finally {
       setLoading(false);
+      setPendingOptionIds([]);
     }
   };
 
-  const copyLink = () => {
-    const url = window.location.href;
-    navigator.clipboard.writeText(url);
-    toast.success("链接已复制到剪贴板");
+  const getShareUrl = () => {
+    if (typeof window !== 'undefined') {
+      return window.location.href;
+    }
+    return '';
   };
 
   const isAllowed = distance !== null && distance <= safePoll.radius;
   const maxVotes = Math.max(...safePoll.options.map(o => o._count.votes));
 
   return (
-    <div className="space-y-6 max-w-xl mx-auto">
+    <div className="space-y-4 sm:space-y-6 max-w-xl mx-auto px-4 sm:px-6">
       {/* Time Status Banner */}
       {timeStatus !== 'active' && (
           <div className={`p-3 rounded-lg flex items-center gap-2 text-sm font-medium ${
@@ -234,73 +395,119 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
 
       {/* Share Button */}
       <div className="flex justify-end">
-        <Dialog open={isShareOpen} onOpenChange={setIsShareOpen}>
-          <DialogTrigger asChild>
-            <Button variant="outline" size="sm" className="gap-2 bg-white/50 backdrop-blur-sm border-blue-100 hover:bg-white/80">
-              <Share2 className="w-4 h-4" /> 分享投票
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="liquid-glass border-white/60">
-            <DialogHeader>
-              <DialogTitle>分享投票</DialogTitle>
-              <DialogDescription>
-                将链接发送给好友，只有在附近的特定位置才能参与投票。
-              </DialogDescription>
-            </DialogHeader>
-            <div className="flex items-center space-x-2 mt-4">
-              <div className="grid flex-1 gap-2">
-                <Label htmlFor="link" className="sr-only"> Link </Label>
-                <Input
-                  id="link"
-                  defaultValue={typeof window !== 'undefined' ? window.location.href : ""}
-                  readOnly
-                  className="bg-white/50"
-                />
-              </div>
-              <Button type="submit" size="sm" className="px-3" onClick={copyLink}>
-                <span className="sr-only">Copy</span>
-                <Copy className="h-4 w-4" />
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+        <ShareDialog url={getShareUrl()} />
       </div>
 
       {/* Vote Prompt */}
       {!hasVoted && timeStatus === 'active' && (
-          <div className="text-center py-4">
-              <h2 className="text-2xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
+          <div className="text-center py-4 px-2">
+              <h2 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
                   请投出您宝贵的一票
               </h2>
-              <p className="text-gray-500 text-sm mt-1">点击下方选项即可直接投票</p>
+              <p className="text-gray-500 text-sm mt-1">
+                {safePoll.allowMultiple 
+                  ? `可选择${safePoll.maxSelections ? `最多 ${safePoll.maxSelections} 个` : '一个或多个'}选项，选择完成后点击提交` 
+                  : "点击下方选项即可直接投票"}
+              </p>
           </div>
       )}
 
       {/* Options List */}
-      <div className="space-y-4">
+      <div className="space-y-3 sm:space-y-4">
         <AnimatePresence>
           {safePoll.options.map((option, idx) => {
             const percent = totalVotes > 0 ? Math.round((option._count.votes / totalVotes) * 100) : 0;
+            const isVoted = votedOptionIds.includes(option.id);
+            const isSelected = selectedOptions.includes(option.id);
+            const isClickable = !hasVoted && timeStatus === 'active' && isAllowed && !locLoading;
+            
             return (
               <motion.div
                 key={option.id}
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: idx * 0.1 }}
+                transition={{ delay: idx * 0.05 }}
               >
                 <button
-                  onClick={() => handleVote(option.id)}
+                  onClick={() => handleVoteClick(option.id)}
                   disabled={!isAllowed || loading || hasVoted || locLoading || timeStatus !== 'active'}
-                  className={`w-full relative group overflow-hidden rounded-xl border transition-all duration-300
+                  className={`w-full relative group overflow-hidden rounded-xl border transition-all duration-300 px-3 sm:px-4 py-3 sm:py-4
                     ${hasVoted 
-                        ? "border-blue-100 bg-white/40 cursor-default" 
-                        : "border-white/60 bg-white/60 hover:bg-white hover:shadow-lg hover:shadow-blue-500/10 hover:border-blue-200 active:scale-[0.98]"
+                        ? isVoted
+                          ? "border-blue-500 bg-blue-50 shadow-lg shadow-blue-500/20 ring-2 ring-blue-300 cursor-default"
+                          : "border-gray-200 bg-white/40 cursor-default opacity-60"
+                        : safePoll.allowMultiple && isSelected
+                          ? "border-blue-400 bg-blue-50/80 hover:bg-blue-100 shadow-md shadow-blue-500/10"
+                          : "border-white/60 bg-white/60 hover:bg-white hover:shadow-lg hover:shadow-blue-500/10 hover:border-blue-200 active:scale-[0.98]"
                     }
+                    ${!isClickable ? "opacity-60 cursor-not-allowed" : ""}
                   `}
                 >
-                    <div className="p-4 relative z-10 flex justify-between items-center">
-                        <span className="font-medium text-gray-800">{option.text}</span>
-                        {loading && <Loader2 className="w-4 h-4 animate-spin text-gray-400" />}
+                    <div className="relative z-10 flex items-start gap-3">
+                        {/* 多选模式显示复选框 */}
+                        {safePoll.allowMultiple && !hasVoted && (
+                          <div className="pt-0.5">
+                            <Checkbox
+                              checked={isSelected}
+                              disabled={!isClickable}
+                              className="pointer-events-none"
+                            />
+                          </div>
+                        )}
+                        
+                        {/* 已投票标识 */}
+                        {isVoted && !safePoll.allowMultiple && (
+                          <CheckCircle2 className="w-5 h-5 text-blue-600 mt-0.5 flex-shrink-0" />
+                        )}
+                        
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-1">
+                              <span className={`font-medium text-left break-words ${
+                                isVoted 
+                                  ? "text-blue-700 font-bold" 
+                                  : isSelected
+                                    ? "text-blue-700"
+                                    : "text-gray-800"
+                              }`}>
+                                {option.text}
+                              </span>
+                              {/* 显示"你选择的"标记 */}
+                              {isVoted && (
+                                <Badge className="bg-blue-500 text-white text-xs px-2 py-0.5 flex-shrink-0">
+                                  你选择的
+                                </Badge>
+                              )}
+                            </div>
+                            {loading && pendingOptionIds.includes(option.id) && (
+                              <Loader2 className="w-4 h-4 animate-spin text-blue-500 flex-shrink-0 mt-0.5" />
+                            )}
+                          </div>
+                          
+                          {/* 移动端显示统计信息 */}
+                          {(hasVoted || (timeStatus === 'ended')) && (
+                            <div className="flex items-center gap-2 mt-2 sm:hidden">
+                              <span className={`font-bold text-sm ${
+                                isVoted ? "text-blue-700" : "text-blue-600"
+                              }`}>
+                                {percent}%
+                              </span>
+                              <span className="text-gray-400 text-xs">({option._count.votes}票)</span>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* 桌面端显示统计信息 */}
+                        {(hasVoted || (timeStatus === 'ended')) && (
+                          <div className="hidden sm:flex items-center gap-2 text-sm flex-shrink-0">
+                            <span className={`font-bold ${
+                              isVoted ? "text-blue-700" : "text-blue-600"
+                            }`}>
+                              {percent}%
+                            </span>
+                            <span className="text-gray-400 text-xs w-12 text-right">({option._count.votes}票)</span>
+                          </div>
+                        )}
                     </div>
                     
                     {/* Bar Chart Background */}
@@ -309,37 +516,132 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
                             initial={{ width: 0 }}
                             animate={{ width: `${percent}%` }}
                             transition={{ duration: 1.2, ease: "easeOut" }}
-                            className={`absolute top-0 left-0 bottom-0 bg-blue-100/60 -z-0 transition-all ${
-                                option._count.votes === maxVotes && totalVotes > 0 ? "bg-blue-200/80" : ""
+                            className={`absolute bottom-0 left-0 h-full -z-0 transition-all ${
+                                isVoted 
+                                  ? "bg-blue-400/80" 
+                                  : option._count.votes === maxVotes && totalVotes > 0 
+                                    ? "bg-blue-200/60" 
+                                    : "bg-blue-100/40"
                             }`}
                         />
-                    )}
-
-                    {/* Stats */}
-                    {(hasVoted || (timeStatus === 'ended')) && (
-                        <div className="absolute right-4 top-1/2 -translate-y-1/2 flex items-center gap-2 text-sm z-20">
-                            <span className="font-bold text-blue-600">{percent}%</span>
-                            <span className="text-gray-400 text-xs w-12 text-right">({option._count.votes}票)</span>
-                        </div>
                     )}
                 </button>
               </motion.div>
             );
           })}
         </AnimatePresence>
+        
+        {/* 多选模式提交按钮 */}
+        {safePoll.allowMultiple && !hasVoted && timeStatus === 'active' && selectedOptions.length > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="pt-2"
+          >
+            <Button
+              onClick={handleSubmitMultipleVotes}
+              disabled={loading || !isAllowed || locLoading}
+              className="w-full h-12 text-base font-bold shadow-xl shadow-blue-500/20"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                  投票中...
+                </>
+              ) : (
+                `确认投票 (已选择 ${selectedOptions.length}${safePoll.maxSelections ? `/${safePoll.maxSelections}` : ''} 项)`
+              )}
+            </Button>
+            {safePoll.maxSelections && (
+              <p className="text-xs text-gray-500 text-center mt-2">
+                最多可选 {safePoll.maxSelections} 项
+              </p>
+            )}
+          </motion.div>
+        )}
       </div>
       
-      {/* Total Votes Footer */}
-      {(hasVoted || timeStatus === 'ended') && (
-        <motion.div 
-           initial={{ opacity: 0 }}
-           animate={{ opacity: 1 }}
-           className="text-center text-sm text-gray-400 pt-4"
+      {/* 查看投票详情按钮 - 始终显示 */}
+      <div className="text-center pt-4">
+        <Button
+          onClick={() => router.push(`/poll/${safePoll.id}/results`)}
+          className="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto"
+          size="lg"
         >
-          <p>已有 {totalVotes} 人参与投票</p>
-          <p className="text-xs mt-1">数据实时更新中...</p>
-        </motion.div>
-      )}
+          查看投票详情
+        </Button>
+        {totalVotes > 0 && (
+          <p className="text-xs text-gray-500 mt-2">
+            已有 {totalVotes} 人参与投票
+          </p>
+        )}
+      </div>
+
+      {/* 投票确认对话框 */}
+      <Dialog open={confirmDialogOpen} onOpenChange={setConfirmDialogOpen}>
+        <DialogContent className="liquid-glass border-white/60 max-w-md mx-4">
+          <DialogHeader>
+            <DialogTitle>确认投票</DialogTitle>
+            <DialogDescription>
+              {safePoll.allowMultiple 
+                ? `您确定要投票给以下 ${pendingOptionIds.length} 个选项吗？`
+                : "您确定要投票给以下选项吗？"}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-4 max-h-[60vh] overflow-y-auto">
+            {pendingOptionIds.length > 0 ? (
+              <div className="space-y-2">
+                {pendingOptionIds.map(optionId => {
+                  const option = safePoll.options.find(opt => opt.id === optionId);
+                  return option ? (
+                    <div key={optionId} className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                      <p className="font-semibold text-blue-900 text-sm">
+                        {option.text}
+                      </p>
+                    </div>
+                  ) : null;
+                })}
+              </div>
+            ) : (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                <p className="font-semibold text-blue-900">
+                  {safePoll.options.find(opt => opt.id === pendingOptionIds[0])?.text || ""}
+                </p>
+              </div>
+            )}
+            <p className="text-sm text-gray-500 mt-3">
+              投票后将无法修改，请谨慎选择。
+            </p>
+          </div>
+          <DialogFooter className="flex-col sm:flex-row gap-2">
+            <Button 
+              variant="outline" 
+              onClick={() => {
+                setConfirmDialogOpen(false);
+                setPendingOptionIds([]);
+              }}
+              disabled={loading}
+              className="w-full sm:w-auto"
+            >
+              取消
+            </Button>
+            <Button 
+              onClick={handleConfirmVote}
+              disabled={loading}
+              className="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                  投票中...
+                </>
+              ) : (
+                "确认投票"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
