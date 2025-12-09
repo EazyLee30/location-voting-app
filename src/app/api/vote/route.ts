@@ -6,9 +6,15 @@ import { cookies } from 'next/headers';
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { pollId, optionId, userLat, userLng, deviceHash } = body;
+    // 支持单选项（optionId）和多选项（optionIds）
+    const { pollId, optionId, optionIds, userLat, userLng, deviceHash } = body;
 
-    if (!pollId || !optionId || userLat === undefined || userLng === undefined) {
+    // 确定要投票的选项ID数组（去重）
+    const targetOptionIds = optionIds && Array.isArray(optionIds) 
+      ? [...new Set(optionIds)] // 去重
+      : (optionId ? [optionId] : []);
+
+    if (!pollId || targetOptionIds.length === 0 || userLat === undefined || userLng === undefined) {
       return NextResponse.json({ error: 'Missing parameters' }, { status: 400 });
     }
 
@@ -77,13 +83,37 @@ export async function POST(request: Request) {
 
     // --- LOGIC CHECKS ---
 
-    // Fetch the poll
+    // Fetch the poll with options
     const poll = await prisma.poll.findUnique({
-      where: { id: pollId }
+      where: { id: pollId },
+      include: {
+        options: {
+          select: { id: true }
+        }
+      }
     });
 
     if (!poll) {
       return NextResponse.json({ error: 'Poll not found' }, { status: 404 });
+    }
+
+    // 验证所有选项都属于该投票
+    const validOptionIds = poll.options.map(opt => opt.id);
+    const invalidOptions = targetOptionIds.filter(id => !validOptionIds.includes(id));
+    if (invalidOptions.length > 0) {
+      return NextResponse.json({ error: 'Invalid option IDs' }, { status: 400 });
+    }
+
+    // 多选模式验证
+    if (targetOptionIds.length > 1 && !poll.allowMultiple) {
+      return NextResponse.json({ error: 'This poll does not allow multiple selections' }, { status: 400 });
+    }
+
+    // 验证选择数量不超过最大限制
+    if (poll.allowMultiple && poll.maxSelections && targetOptionIds.length > poll.maxSelections) {
+      return NextResponse.json({ 
+        error: `Maximum ${poll.maxSelections} option(s) allowed, but ${targetOptionIds.length} selected` 
+      }, { status: 400 });
     }
 
     // Time Check
@@ -109,22 +139,32 @@ export async function POST(request: Request) {
       }, { status: 403 });
     }
 
-    // --- RECORD VOTE ---
-
-    await prisma.vote.create({
-      data: {
-        pollId,
-        optionId,
-        userIp,
-        deviceHash
-      }
-    });
+    // --- RECORD VOTES (使用事务确保原子性) ---
+    // 为每个选项创建投票记录，使用事务确保要么全部成功，要么全部失败
+    
+    await prisma.$transaction(
+      targetOptionIds.map(optionId =>
+        prisma.vote.create({
+          data: {
+            pollId,
+            optionId,
+            userIp,
+            deviceHash
+          }
+        })
+      )
+    );
 
     // Update cookie
     votedPolls.push(pollId);
     
     // Create response
-    const response = NextResponse.json({ success: true, distance });
+    const response = NextResponse.json({ 
+      success: true, 
+      distance,
+      optionIds: targetOptionIds,
+      count: targetOptionIds.length
+    });
     response.cookies.set('voted_polls', JSON.stringify(votedPolls), {
         httpOnly: true,
         maxAge: 60 * 60 * 24 * 365, // 1 year

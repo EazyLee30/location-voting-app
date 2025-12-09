@@ -16,6 +16,14 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Slider } from "@/components/ui/slider";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 const fetcher = (url: string) => axios.get(url).then((res) => res.data);
 
@@ -35,6 +43,7 @@ export default function EditPollPage({ params }: { params: Promise<{ id: string 
   
   const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState<any>(null);
+  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
 
   // Initialize form data when poll is loaded
   useEffect(() => {
@@ -53,26 +62,32 @@ export default function EditPollPage({ params }: { params: Promise<{ id: string 
 
   if (!code) {
       return (
-          <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-4">
-              <h1 className="text-2xl font-bold mb-2">无法访问</h1>
-              <p className="text-gray-500 mb-4">缺少管理权限代码 (Creator Code)。请检查您的链接是否完整。</p>
+          <div className="flex flex-col items-center justify-center min-h-[60vh] text-center p-4 sm:p-6">
+              <h1 className="text-xl sm:text-2xl font-bold mb-2">无法访问</h1>
+              <p className="text-sm sm:text-base text-gray-500 mb-4 px-4">缺少管理权限代码 (Creator Code)。请检查您的链接是否完整。</p>
               <Link href="/">
-                  <Button>返回首页</Button>
+                  <Button className="w-full sm:w-auto">返回首页</Button>
               </Link>
           </div>
       );
   }
 
-  if (error) return <div className="text-center p-8">加载失败，投票可能不存在</div>;
-  if (!poll || !formData || !unwrappedParams) return <div className="flex justify-center p-20"><Loader2 className="animate-spin" /></div>;
+  if (error) return <div className="text-center p-4 sm:p-8 text-sm sm:text-base">加载失败，投票可能不存在</div>;
+  if (!poll || !formData || !unwrappedParams) return <div className="flex justify-center p-10 sm:p-20"><Loader2 className="animate-spin w-6 h-6 sm:w-8 sm:h-8" /></div>;
 
   const handleLocationSelect = (loc: { lat: number; lng: number }) => {
     setFormData((prev: any) => ({ ...prev, latitude: loc.lat, longitude: loc.lng }));
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = () => {
+    // 显示确认对话框
+    setShowConfirmDialog(true);
+  };
+
+  const handleConfirmSubmit = async () => {
     try {
       setLoading(true);
+      setShowConfirmDialog(false);
       await axios.put("/api/polls", {
           id: unwrappedParams.id,
           creatorCode: code,
@@ -88,14 +103,14 @@ export default function EditPollPage({ params }: { params: Promise<{ id: string 
   };
 
   return (
-    <div className="pb-20 max-w-2xl mx-auto">
-      <div className="flex items-center gap-2 mb-6">
+    <div className="pb-20 max-w-2xl mx-auto px-4 sm:px-6">
+      <div className="flex items-center gap-2 mb-4 sm:mb-6 pt-2">
         <Link href={`/poll/${unwrappedParams.id}`}>
            <Button variant="ghost" size="icon" className="rounded-full">
-             <ArrowLeft className="w-5 h-5" />
+             <ArrowLeft className="w-5 h-5 sm:w-6 sm:h-6" />
            </Button>
         </Link>
-        <h1 className="text-xl font-bold">修改投票</h1>
+        <h1 className="text-xl sm:text-2xl font-bold bg-gradient-to-r from-gray-900 to-gray-600 bg-clip-text text-transparent">修改投票</h1>
       </div>
 
       <motion.div 
@@ -104,13 +119,13 @@ export default function EditPollPage({ params }: { params: Promise<{ id: string 
         className="space-y-6"
       >
         <Card className="liquid-glass border-white/60">
-            <CardContent className="pt-6 space-y-6">
+            <CardContent className="pt-4 sm:pt-6 space-y-4 sm:space-y-6">
                 {/* Title */}
                 <div className="space-y-2">
                     <Label htmlFor="title" className="text-base font-semibold">标题</Label>
                     <Input
                         id="title"
-                        className="bg-white/50"
+                        className="bg-white/50 border-gray-200/50 focus:bg-white transition-all h-10 sm:h-12 text-base sm:text-lg"
                         value={formData.title}
                         onChange={(e) => setFormData({ ...formData, title: e.target.value })}
                     />
@@ -121,39 +136,39 @@ export default function EditPollPage({ params }: { params: Promise<{ id: string 
                     <Label htmlFor="desc" className="text-base font-semibold">描述</Label>
                     <Textarea
                         id="desc"
-                        className="bg-white/50"
+                        className="bg-white/50 border-gray-200/50 focus:bg-white transition-all min-h-[80px]"
                         value={formData.description}
                         onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                     />
                 </div>
 
                 {/* Time Limits */}
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-2">
                         <Label className="text-sm font-semibold flex items-center gap-1">
-                            <Calendar size={14} /> 开始时间
+                            <Calendar size={14} /> 开始时间 (可选)
                         </Label>
                         <Input 
                             type="datetime-local" 
-                            className="bg-white/50"
+                            className="bg-white/50 text-sm sm:text-base"
                             value={formData.startTime}
                             onChange={(e) => setFormData({ ...formData, startTime: e.target.value })}
                         />
                     </div>
                     <div className="space-y-2">
                         <Label className="text-sm font-semibold flex items-center gap-1">
-                            <Calendar size={14} /> 结束时间
+                            <Calendar size={14} /> 结束时间 (可选)
                         </Label>
                         <Input 
                             type="datetime-local" 
-                            className="bg-white/50"
+                            className="bg-white/50 text-sm sm:text-base"
                             value={formData.endTime}
                             onChange={(e) => setFormData({ ...formData, endTime: e.target.value })}
                         />
                     </div>
                 </div>
                 
-                <div className="text-xs text-amber-600 bg-amber-50 p-2 rounded">
+                <div className="text-xs sm:text-sm text-amber-600 bg-amber-50 p-3 sm:p-4 rounded-lg border border-amber-200">
                     注意：为了保证数据一致性，已发布的投票选项不可修改。仅可修改标题、描述、时间和范围。
                 </div>
 
@@ -173,12 +188,16 @@ export default function EditPollPage({ params }: { params: Promise<{ id: string 
                         onValueChange={(vals) => setFormData({ ...formData, radius: vals[0] })}
                         className="py-2"
                     />
+                    <div className="flex justify-between text-xs text-muted-foreground px-1">
+                        <span>100m</span>
+                        <span>5km</span>
+                    </div>
                 </div>
 
                 {/* Map */}
                 <div className="space-y-2">
                     <Label className="text-base font-semibold">
-                        设定中心位置
+                        设定中心位置 <span className="font-normal text-xs text-muted-foreground ml-1">(搜索或拖动标记)</span>
                     </Label>
                     <div className="rounded-xl overflow-hidden shadow-sm border border-gray-200">
                         <MapPicker
@@ -195,13 +214,53 @@ export default function EditPollPage({ params }: { params: Promise<{ id: string 
          <Button
             onClick={handleSubmit}
             disabled={loading || !formData.title}
-            className="w-full max-w-2xl mx-auto h-12 text-lg font-bold shadow-xl shadow-blue-500/20"
+            className="w-full max-w-2xl mx-auto h-12 text-base sm:text-lg font-bold shadow-xl shadow-blue-500/20"
          >
-            {loading && <Loader2 className="animate-spin mr-2" />}
-            <Save className="w-5 h-5 mr-2" />
+            <Save className="w-4 h-4 sm:w-5 sm:h-5 mr-2" />
             保存修改
          </Button>
       </div>
+
+      {/* 保存确认对话框 */}
+      <Dialog open={showConfirmDialog} onOpenChange={setShowConfirmDialog}>
+        <DialogContent className="liquid-glass border-white/60 max-w-md mx-2 sm:mx-auto sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-base sm:text-lg">确认修改</DialogTitle>
+            <DialogDescription className="text-xs sm:text-sm">
+              您确定要保存对投票的修改吗？
+            </DialogDescription>
+          </DialogHeader>
+          <div className="py-3 sm:py-4 px-1">
+            <p className="text-xs sm:text-sm text-gray-500 text-center">
+              修改后将立即生效，请确认所有信息无误。
+            </p>
+          </div>
+          <DialogFooter className="flex-col-reverse sm:flex-row gap-2 sm:gap-3 pt-2 sm:pt-0">
+            <Button 
+              variant="outline" 
+              onClick={() => setShowConfirmDialog(false)}
+              disabled={loading}
+              className="w-full sm:w-auto h-10 sm:h-9"
+            >
+              取消
+            </Button>
+            <Button 
+              onClick={handleConfirmSubmit}
+              disabled={loading}
+              className="bg-blue-600 hover:bg-blue-700 w-full sm:w-auto h-10 sm:h-9 text-sm sm:text-base"
+            >
+              {loading ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                  保存中...
+                </>
+              ) : (
+                "确认保存"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

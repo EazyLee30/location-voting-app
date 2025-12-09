@@ -21,7 +21,26 @@ async function getPolls() {
       },
     },
   });
-  return polls;
+  
+  // 为每个投票计算参与人数（不同deviceHash的数量）
+  const pollsWithParticipantCount = await Promise.all(
+    polls.map(async (poll) => {
+      const participantCountResult = await prisma.vote.groupBy({
+        by: ['deviceHash'],
+        where: {
+          pollId: poll.id,
+          deviceHash: { not: null }
+        },
+        _count: true
+      });
+      return {
+        ...poll,
+        participantCount: participantCountResult.length
+      };
+    })
+  );
+  
+  return pollsWithParticipantCount;
 }
 
 export default async function Home() {
@@ -71,7 +90,7 @@ export default async function Home() {
                     </Badge>
                     <span className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Users size={12} />
-                      {poll._count.votes}
+                      {(poll as any).participantCount || poll._count.votes}
                     </span>
                   </div>
                   <span className="flex items-center gap-1 text-xs text-muted-foreground whitespace-nowrap">

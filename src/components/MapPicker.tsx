@@ -18,12 +18,38 @@ export default function MapPicker({ onLocationSelect, initialLocation }: MapPick
   const mapInstanceRef = useRef<any>(null);
   const markerRef = useRef<any>(null);
   const localSearchRef = useRef<any>(null);
+  const initializedRef = useRef(false);
+  // 使用 ref 存储初始位置，避免因为 initialLocation 对象变化导致重新初始化
+  const initialLocationRef = useRef(initialLocation);
+  
+  // 只在 initialLocation 值真正改变时更新 ref（比较 lat 和 lng）
+  useEffect(() => {
+    if (initialLocation && (
+      !initialLocationRef.current ||
+      initialLocationRef.current.lat !== initialLocation.lat ||
+      initialLocationRef.current.lng !== initialLocation.lng
+    )) {
+      initialLocationRef.current = initialLocation;
+      // 如果地图已初始化，更新地图中心点和标记位置（但不重新初始化整个地图）
+      if (initializedRef.current && mapInstanceRef.current && markerRef.current) {
+        const BMap = (window as any).BMap;
+        if (BMap) {
+          const point = new BMap.Point(initialLocation.lng, initialLocation.lat);
+          mapInstanceRef.current.centerAndZoom(point, 15);
+          markerRef.current.setPosition(point);
+        }
+      }
+    }
+  }, [initialLocation?.lat, initialLocation?.lng]);
 
   useEffect(() => {
+    // 如果已经初始化过，不再重新初始化
+    if (initializedRef.current) {
+      return;
+    }
+
     // Get API key from environment variable (must be read inside component for client-side)
     const BAIDU_MAP_AK = process.env.NEXT_PUBLIC_BAIDU_MAP_AK || "";
-    
-    console.log("百度地图 Key 检查:", BAIDU_MAP_AK ? "已配置" : "未配置");
     
     if (!BAIDU_MAP_AK || BAIDU_MAP_AK === "YOUR_BAIDU_AK_HERE") {
       const errorMsg = "百度地图 API Key 未配置！请在 .env 文件中设置 NEXT_PUBLIC_BAIDU_MAP_AK";
@@ -41,7 +67,6 @@ export default function MapPicker({ onLocationSelect, initialLocation }: MapPick
     // Check if script is already loaded
     const existingScript = document.getElementById("baidu-map-script");
     if (existingScript && (window as any).BMap) {
-      console.log("✅ 百度地图已加载，直接初始化");
       initMapInternal();
       return;
     }
@@ -56,7 +81,6 @@ export default function MapPicker({ onLocationSelect, initialLocation }: MapPick
     
     // Define global callback
     (window as any)[callbackName] = () => {
-      console.log("✅ 百度地图脚本加载完成");
       setLoading(false);
       initMapInternal();
     };
@@ -73,10 +97,9 @@ export default function MapPicker({ onLocationSelect, initialLocation }: MapPick
     };
     
     document.head.appendChild(script);
-    console.log("📡 正在加载百度地图脚本...");
 
     function initMapInternal() {
-      if (!mapContainer.current) return;
+      if (!mapContainer.current || initializedRef.current) return;
       
       try {
         const BMap = (window as any).BMap;
@@ -88,8 +111,9 @@ export default function MapPicker({ onLocationSelect, initialLocation }: MapPick
           return;
         }
 
-        const point = initialLocation
-          ? new BMap.Point(initialLocation.lng, initialLocation.lat)
+        const loc = initialLocationRef.current || initialLocation;
+        const point = loc
+          ? new BMap.Point(loc.lng, loc.lat)
           : new BMap.Point(116.404, 39.915); 
 
         const map = new BMap.Map(mapContainer.current);
@@ -132,8 +156,9 @@ export default function MapPicker({ onLocationSelect, initialLocation }: MapPick
         });
         localSearchRef.current = local;
         
-        console.log("✅ 地图初始化成功");
-        setError(null); // Clear any previous errors
+        initializedRef.current = true;
+        setError(null);
+        setLoading(false);
       } catch (error: any) {
         const errorMsg = `地图初始化失败: ${error?.message || "未知错误"}`;
         console.error("❌", errorMsg, error);
@@ -148,7 +173,7 @@ export default function MapPicker({ onLocationSelect, initialLocation }: MapPick
         delete (window as any)[callbackName];
       }
     };
-  }, [initialLocation, onLocationSelect]); 
+  }, []); // 只在组件挂载时执行一次 
 
 
   const handleSearch = () => {

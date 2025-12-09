@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import axios from "axios";
 import MapPicker from "@/components/MapPicker";
@@ -50,30 +50,50 @@ export default function CreatePollPage() {
     const newOptions = [...formData.options];
     newOptions[index] = value;
     setFormData((prev) => {
-      // 如果启用多选，更新最大选择数上限（基于有效选项数量）
-      const validOptionsCount = newOptions.filter(o => o.trim()).length;
+      // 如果启用多选，确保最大选择数不超过新的有效选项数量
+      const validOptionsCount = newOptions.filter(o => o.trim()).length || 2;
+      const maxAllowed = Math.max(validOptionsCount, 1);
       return { 
         ...prev, 
         options: newOptions,
-        maxSelections: prev.allowMultiple ? Math.min(prev.maxSelections, validOptionsCount || prev.options.length) : prev.maxSelections
+        maxSelections: prev.allowMultiple 
+          ? Math.min(prev.maxSelections || maxAllowed, maxAllowed)
+          : prev.maxSelections
       };
     });
   };
 
   const addOption = () => {
-    setFormData((prev) => ({ ...prev, options: [...prev.options, ""] }));
+    setFormData((prev) => {
+      const newOptions = [...prev.options, ""];
+      // 添加选项时，如果启用多选，确保最大选择数不超过新的有效选项数量
+      const validOptionsCount = newOptions.filter(o => o.trim()).length || 2;
+      const maxAllowed = Math.max(validOptionsCount, 1);
+      const oldValidCount = prev.options.filter(o => o.trim()).length || 2;
+      return { 
+        ...prev, 
+        options: newOptions,
+        // 如果当前最大选择数等于旧选项数，自动更新到新选项数；否则保持但不超过新上限
+        maxSelections: prev.allowMultiple 
+          ? (prev.maxSelections === oldValidCount ? maxAllowed : Math.min(prev.maxSelections || maxAllowed, maxAllowed))
+          : prev.maxSelections
+      };
+    });
   };
 
   const removeOption = (index: number) => {
     if (formData.options.length <= 2) return;
     const newOptions = formData.options.filter((_, i) => i !== index);
     setFormData((prev) => {
-      // 如果启用多选，更新最大选择数上限
-      const maxAllowed = newOptions.filter(o => o).length;
+      // 如果启用多选，确保最大选择数不超过新的有效选项数量
+      const validOptionsCount = newOptions.filter(o => o.trim()).length || 1;
+      const maxAllowed = Math.max(validOptionsCount, 1);
       return { 
         ...prev, 
         options: newOptions,
-        maxSelections: prev.allowMultiple ? Math.min(prev.maxSelections, maxAllowed) : prev.maxSelections
+        maxSelections: prev.allowMultiple 
+          ? Math.min(prev.maxSelections || maxAllowed, maxAllowed)
+          : prev.maxSelections
       };
     });
   };
@@ -183,11 +203,12 @@ export default function CreatePollPage() {
                             checked={formData.allowMultiple}
                             onCheckedChange={(checked) => {
                                 const newValue = checked === true;
+                                const validOptionsCount = formData.options.filter(o => o.trim()).length || 2;
                                 setFormData({ 
                                     ...formData, 
                                     allowMultiple: newValue,
                                     // 如果启用多选，默认最大选择数为选项数量
-                                    maxSelections: newValue ? Math.min(formData.options.filter(o => o).length, formData.options.length) : 2
+                                    maxSelections: newValue ? validOptionsCount : 2
                                 });
                             }}
                         />
@@ -195,42 +216,56 @@ export default function CreatePollPage() {
                             htmlFor="allowMultiple" 
                             className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
                         >
-                            允许多选（用户可以同时选择多个选项）
+                            允许多选
                         </Label>
                     </div>
                     
                     {/* 最大选择数设置 */}
-                    {formData.allowMultiple && (
-                        <div className="space-y-2 pl-6 border-l-2 border-blue-200">
-                            <Label htmlFor="maxSelections" className="text-sm font-medium">
-                                最多可选择数量
-                            </Label>
-                            <div className="flex items-center gap-3">
-                                <Input
-                                    id="maxSelections"
-                                    type="number"
-                                    min={1}
-                                    max={formData.options.filter(o => o).length}
-                                    value={formData.maxSelections}
-                                    onChange={(e) => {
-                                        const value = parseInt(e.target.value) || 1;
-                                        const maxAllowed = formData.options.filter(o => o).length;
-                                        setFormData({ 
-                                            ...formData, 
-                                            maxSelections: Math.min(Math.max(1, value), maxAllowed)
-                                        });
-                                    }}
-                                    className="w-24 bg-white/50"
-                                />
-                                <span className="text-xs text-gray-500">
-                                    最多可选 <span className="font-semibold text-blue-600">{formData.options.filter(o => o).length}</span> 项（当前选项数量）
-                                </span>
+                    {formData.allowMultiple && (() => {
+                        const validOptionsCount = formData.options.filter(o => o.trim()).length || 2;
+                        const maxAllowed = Math.max(validOptionsCount, 1);
+                        const currentMax = Math.min(Math.max(1, formData.maxSelections || maxAllowed), maxAllowed);
+                        
+                        return (
+                            <div className="space-y-3 pl-6 border-l-2 border-blue-200">
+                                <div className="flex items-center justify-between">
+                                    <Label className="text-sm font-medium">
+                                        最多可选择数量
+                                    </Label>
+                                    <span className="text-xs text-gray-500">
+                                        当前: <span className="font-semibold text-blue-600">{maxAllowed}</span> 个选项
+                                    </span>
+                                </div>
+                                
+                                {/* 滑块控制 */}
+                                <div className="space-y-2">
+                                    <Slider
+                                        min={1}
+                                        max={maxAllowed}
+                                        step={1}
+                                        value={[currentMax]}
+                                        onValueChange={(vals) => {
+                                            setFormData({ 
+                                                ...formData, 
+                                                maxSelections: vals[0]
+                                            });
+                                        }}
+                                        className="py-2"
+                                    />
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-xs text-muted-foreground">1 项</span>
+                                        <span className="text-sm font-bold text-blue-600 bg-blue-50 px-3 py-1 rounded-md">
+                                            {currentMax} 项
+                                        </span>
+                                        <span className="text-xs text-muted-foreground">{maxAllowed} 项</span>
+                                    </div>
+                                </div>
+                                <p className="text-xs text-gray-400">
+                                    用户最多可以选择 {currentMax} 个选项进行投票
+                                </p>
                             </div>
-                            <p className="text-xs text-gray-400">
-                                用户最多可以选择 {formData.maxSelections} 个选项进行投票
-                            </p>
-                        </div>
-                    )}
+                        );
+                    })()}
                 </div>
 
                 {/* Options */}
@@ -302,7 +337,10 @@ export default function CreatePollPage() {
                     <div className="rounded-xl overflow-hidden shadow-sm border border-gray-200">
                         <MapPicker
                             onLocationSelect={handleLocationSelect}
-                            initialLocation={{ lat: formData.latitude, lng: formData.longitude }}
+                            initialLocation={useMemo(() => ({ 
+                              lat: formData.latitude, 
+                              lng: formData.longitude 
+                            }), [formData.latitude, formData.longitude])}
                         />
                     </div>
                 </div>

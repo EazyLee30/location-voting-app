@@ -19,6 +19,7 @@ interface Poll {
   title: string;
   endTime: string | null;
   options: Option[];
+  participantCount?: number; // 参与人数（不同设备数）
 }
 
 const fetcher = (url: string) => axios.get(url).then((res) => res.data);
@@ -67,7 +68,9 @@ export default function VoteResults({ pollId, shareUrl }: VoteResultsProps) {
       });
     };
 
+    // 立即执行一次
     updateCountdown();
+    // 每秒更新
     const interval = setInterval(updateCountdown, 1000);
 
     return () => clearInterval(interval);
@@ -79,6 +82,8 @@ export default function VoteResults({ pollId, shareUrl }: VoteResultsProps) {
 
   const totalVotes = poll.options.reduce((sum, opt) => sum + opt._count.votes, 0);
   const maxVotes = Math.max(...poll.options.map(o => o._count.votes), 1);
+  // 使用参与人数而不是总票数（多选时一个人可能投多票）
+  const participantCount = poll.participantCount ?? (totalVotes > 0 ? totalVotes : 0);
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6 xl:gap-8">
@@ -245,10 +250,10 @@ export default function VoteResults({ pollId, shareUrl }: VoteResultsProps) {
                   </div>
                 </div>
 
-                {/* 总票数 */}
+                {/* 参与人数 */}
                 <div className="pt-4 border-t border-gray-200 mt-6 text-center">
                   <p className="text-sm text-gray-600">
-                    共有 <span className="font-bold text-blue-600">{totalVotes}</span> 人参与投票
+                    共有 <span className="font-bold text-blue-600">{participantCount}</span> 人参与投票
                   </p>
                   <p className="text-xs text-gray-400 mt-1">数据实时更新中...</p>
                 </div>

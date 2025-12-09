@@ -17,6 +17,9 @@ export default async function PollPage({ params }: { params: Promise<{ id: strin
             select: { votes: true },
           },
         },
+        orderBy: {
+          createdAt: 'asc' // 按创建时间排序，保持选项顺序一致
+        },
       },
     },
   });

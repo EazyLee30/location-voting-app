@@ -45,6 +45,7 @@ interface Poll {
   startTime: string | null;
   endTime: string | null;
   options: Option[];
+  participantCount?: number; // 参与人数（不同设备数）
 }
 
 const fetcher = (url: string) => axios.get(url).then((res) => res.data);
@@ -92,6 +93,8 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
 
   const safePoll = poll || initialPoll;
   const totalVotes = safePoll.options.reduce((acc, opt) => acc + opt._count.votes, 0);
+  // 使用参与人数而不是总票数（多选时一个人可能投多票）
+  const participantCount = safePoll.participantCount ?? (totalVotes > 0 ? totalVotes : 0);
 
   // Initialize FingerprintJS with enhanced configuration
   useEffect(() => {
@@ -286,18 +289,14 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
       setLoading(true);
       setConfirmDialogOpen(false);
       
-      // 多选模式下，为每个选项创建一个投票
-      await Promise.all(
-        pendingOptionIds.map(optionId =>
-          axios.post("/api/vote", {
-            pollId: safePoll.id,
-            optionId: optionId,
-            userLat: userLoc.lat,
-            userLng: userLoc.lng,
-            deviceHash: deviceHash
-          })
-        )
-      );
+      // 统一发送包含所有选项的请求（API 会处理单选和多选）
+      await axios.post("/api/vote", {
+        pollId: safePoll.id,
+        optionIds: pendingOptionIds, // 发送选项ID数组
+        userLat: userLoc.lat,
+        userLng: userLoc.lng,
+        deviceHash: deviceHash
+      });
       
       // 保存投票记录
       const votedPolls = JSON.parse(localStorage.getItem("votedPolls") || "{}");
@@ -406,7 +405,7 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
               </h2>
               <p className="text-gray-500 text-sm mt-1">
                 {safePoll.allowMultiple 
-                  ? `可选择${safePoll.maxSelections ? `最多 ${safePoll.maxSelections} 个` : '一个或多个'}选项，选择完成后点击提交` 
+                  ? `可选择${safePoll.maxSelections ? `最多 ${safePoll.maxSelections} 个` : '一个或多个'}选项` 
                   : "点击下方选项即可直接投票"}
               </p>
           </div>
@@ -570,9 +569,9 @@ export default function VoteInterface({ initialPoll }: { initialPoll: Poll }) {
         >
           查看投票详情
         </Button>
-        {totalVotes > 0 && (
+        {participantCount > 0 && (
           <p className="text-xs text-gray-500 mt-2">
-            已有 {totalVotes} 人参与投票
+            已有 {participantCount} 人参与投票
           </p>
         )}
       </div>

@@ -52,7 +52,10 @@ export async function POST(request: Request) {
         endTime: endTime ? new Date(endTime) : null,
         creatorCode,
         options: {
-          create: options.map((opt: string) => ({ text: opt }))
+          create: options.map((opt: string, index: number) => ({ 
+            text: opt,
+            createdAt: new Date(Date.now() + index) // 确保顺序
+          }))
         }
       }
     });

@@ -29,11 +29,12 @@ model Poll {
 }
 
 model Option {
-  id     String @id @default(uuid())
-  text   String
-  pollId String
-  poll   Poll   @relation(fields: [pollId], references: [id], onDelete: Cascade)
-  votes  Vote[]
+  id        String @id @default(uuid())
+  text      String
+  pollId    String
+  poll      Poll   @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) // 用于保持创建顺序
+  votes     Vote[]
 }
 
 model Vote {
